@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart rtl_tcp if the RTL-SDR dongle is wedged
+
+[Service]
+Type=oneshot
+ExecStart=/home/ben/homelab/scripts/rtl_watchdog.sh

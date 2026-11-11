@@ -15,6 +15,11 @@ This repo is developed from Windows/WSL and deployed to the Pi over SSH — it i
 ./scripts/deploy.sh                  # defaults to ben@192.168.1.23
 ./scripts/deploy.sh ben@<other-host>
 
+# Home Assistant automations (repo is source of truth)
+./scripts/ha-automations.sh diff     # repo vs live file on the Pi
+./scripts/ha-automations.sh push     # upload, validate, reload (needs HA_TOKEN)
+./scripts/ha-automations.sh pull     # bring HA-UI edits back into the repo
+
 # homelab CLI (run on the Pi, inside the venv deploy.sh creates)
 source .venv/bin/activate
 homelab status                       # service reachability table
@@ -67,8 +72,18 @@ This is the most important thing to know before touching anything gas-meter rela
 
 The two pipelines also physically conflict: both want exclusive USB access to the single RTL-SDR dongle. Never run the Docker `rtlamr` container while `rtlamr.service`/`rtl_tcp.service` are enabled on the Pi (and vice versa) — confirmed by observation to cause USB resets and dropped decodes on whichever side loses the race.
 
+### RTL-SDR hardening (native pipeline)
+
+Three files make the production gas pipeline survive dongle hiccups. None are deployed by `deploy.sh`; copy into place on the Pi (needs sudo):
+
+- `config/modprobe/blacklist-rtlsdr.conf` → `/etc/modprobe.d/`. Blacklists the kernel DVB-T driver (`dvb_usb_rtl28xxu` etc.). Without it, a USB re-enumeration lets the kernel grab the dongle and `rtl_tcp` is left with a dead handle (`rtlsdr_demod_read_reg failed with -4`), which caused a multi-day outage in Nov 2026. `rtl_tcp` never exits on that error, so systemd's `Restart=always` can't recover it.
+- `scripts/rtl_watchdog.sh` + `scripts/systemd/rtl-watchdog.{service,timer}`. Every 2 min, restarts `rtl_tcp` (and `rtlamr` via `Requires=`) if `rtl_tcp` logs `failed with -4` or `rtlamr` logs no `Consumption:` line for 45 min. The service expects the script at `/home/ben/homelab/scripts/rtl_watchdog.sh` (where `deploy.sh` rsyncs it). Install: `sudo cp scripts/systemd/rtl-watchdog.* /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now rtl-watchdog.timer`.
+- `scripts/rtlamr_mqtt.py` prints with `flush=True`. Under systemd stdout is block-buffered, so without it the journal lags and the watchdog's log check can't be trusted.
+
+Gas meter value only changes when gas is used, and HA doesn't bump `last_updated` for an unchanged value, so a flat `sensor.gas_meter` is normal — check the `rtlamr` journal for `Consumption:` lines to confirm the meter is actually being heard. The stopped Docker `rtlamr` container was removed; never start one while the systemd services are enabled.
+
 ### Deployment model
 
 `scripts/deploy.sh` rsyncs the repo to `/home/ben/homelab` on the Pi and `pip install -e .` into a venv there. It does **not** deploy `docker-compose.yml`, the systemd unit files, or `scripts/rtlamr_mqtt.py` to their live locations (`/etc/systemd/system/`, `/home/ben/rtlamr_mqtt.py`) — those are tracked here for reference/history but must be copied into place and `systemctl daemon-reload`'d manually. The one exception: deploy.sh symlinks `config/rtlamr.yml` to `/home/ben/rtlamr/config.yml`, but only if that file doesn't already exist — it will not overwrite local edits made directly on the Pi, so the repo and the live file can silently drift (this has happened before; verify with `ssh <pi> cat /home/ben/rtlamr/config.yml` before assuming the repo copy is current).
 
-Home Assistant's own config (`/home/ben/homeassistant`, mounted into the `homeassistant` container) is not tracked in this repo at all — it's managed entirely through the HA UI/`.storage` on the Pi.
+Home Assistant's own config (`/home/ben/homeassistant`, mounted into the `homeassistant` container) is mostly not tracked here — it's managed through the HA UI/`.storage` on the Pi. **Exception: automations.** `config/homeassistant/automations.yaml` is the source of truth for `/home/ben/homeassistant/automations.yaml`. Edit the repo copy and run `./scripts/ha-automations.sh push` (backs up the live file, uploads, runs HA's config check, restores the backup on failure, then reloads automations via the API — needs `HA_TOKEN` in `.env`). If someone edits automations in the HA UI, the live file drifts; run `./scripts/ha-automations.sh diff` to detect it and `pull` to bring UI edits back into the repo. `deploy.sh` does not touch this file.

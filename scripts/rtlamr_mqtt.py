@@ -45,7 +45,7 @@ cmd = [
 
 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
 
-print("Listening for meter", METER_ID)
+print("Listening for meter", METER_ID, flush=True)
 for line in proc.stdout:
     line = line.strip()
     if not line:
@@ -53,11 +53,11 @@ for line in proc.stdout:
     try:
         data = json.loads(line)
         consumption = data["Message"]["Consumption"] / 100
-        print(f"Consumption: {consumption} m³")
+        print(f"Consumption: {consumption} m³", flush=True)
         client.publish(
             "homeassistant/sensor/gas_meter/state",
             str(consumption),
             retain=True,
         )
     except Exception as e:
-        print("Skip:", line[:80])
+        print("Skip:", line[:80], flush=True)

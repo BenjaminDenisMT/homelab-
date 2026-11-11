@@ -1,0 +1,86 @@
+- id: '1782585271581'
+  alias: Carrier Chambre — Auto Dry/Cool Humidity
+  description: Dry above 55% humidity, Cool below 45% (only when already in cool/dry)
+  triggers:
+  - entity_id: sensor.air_conditioner_fd4038_air_conditioner_indoor_humidity
+    above: 55
+    for:
+      minutes: 5
+    id: humidity_high
+    trigger: numeric_state
+  - entity_id: sensor.air_conditioner_fd4038_air_conditioner_indoor_humidity
+    below: 45
+    for:
+      minutes: 5
+    id: humidity_low
+    trigger: numeric_state
+  conditions:
+  - condition: state
+    entity_id: climate.air_conditioner_fd4038_air_conditioner
+    state:
+    - cool
+    - dry
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: humidity_high
+      sequence:
+      - target:
+          entity_id: climate.air_conditioner_fd4038_air_conditioner
+        data:
+          hvac_mode: dry
+        action: climate.set_hvac_mode
+    - conditions:
+      - condition: trigger
+        id: humidity_low
+      sequence:
+      - target:
+          entity_id: climate.air_conditioner_fd4038_air_conditioner
+        data:
+          hvac_mode: cool
+        action: climate.set_hvac_mode
+  mode: single
+- id: '1782591896903'
+  alias: Carrier Cuisine — Auto Dry/Cool Humidity
+  description: Dry above 55% humidity, Cool below 45% (only when already in cool/dry)
+  triggers:
+  - entity_id: sensor.kitchen_carrier_cuisine_air_conditioner_indoor_humidity
+    above: 55
+    for:
+      minutes: 5
+    id: humidity_high
+    trigger: numeric_state
+  - entity_id: sensor.kitchen_carrier_cuisine_air_conditioner_indoor_humidity
+    below: 45
+    for:
+      minutes: 5
+    id: humidity_low
+    trigger: numeric_state
+  conditions:
+  - condition: state
+    entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+    state:
+    - cool
+    - dry
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: humidity_high
+      sequence:
+      - target:
+          entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+        data:
+          hvac_mode: dry
+        action: climate.set_hvac_mode
+    - conditions:
+      - condition: trigger
+        id: humidity_low
+      sequence:
+      - target:
+          entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+        data:
+          hvac_mode: cool
+        action: climate.set_hvac_mode
+  mode: single
