@@ -5,7 +5,9 @@
 #   1. rtl_tcp logged "failed with -4" (dead USB handle) in the last 3 min
 #   2. no "Consumption:" line from rtlamr for STALE_MIN minutes
 # Skips if rtl_tcp (re)started less than GRACE_SEC ago, to avoid restart loops.
-# Run as root by rtl-watchdog.timer (needs systemctl restart).
+# Runs fine as the unprivileged service user (cron, no sudo) or as root: killing
+# rtl_tcp makes systemd's Restart=always bring it back, and rtlamr follows
+# because it exits when rtl_tcp goes away.
 
 set -u
 STALE_MIN="${STALE_MIN:-45}"
@@ -26,6 +28,9 @@ elif ! journalctl -u rtlamr --since "-${STALE_MIN}min" --no-pager 2>/dev/null | 
 fi
 
 if [ -n "${reason}" ]; then
-    echo "rtl_watchdog: ${reason} – restarting rtl_tcp"
-    systemctl restart rtl_tcp
+    echo "$(date -Is) rtl_watchdog: ${reason} – restarting rtl_tcp"
+    # SIGKILL, not SIGTERM: rtl_tcp catches SIGTERM ("Signal caught, exiting!")
+    # but stays blocked waiting for a client and never exits. systemd's
+    # Restart=always then starts a fresh one.
+    pkill -9 -x rtl_tcp
 fi
