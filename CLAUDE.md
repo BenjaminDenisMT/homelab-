@@ -76,6 +76,10 @@ This is the most important thing to know before touching anything gas-meter rela
 
 The two pipelines also physically conflict: both want exclusive USB access to the single RTL-SDR dongle. Never run the Docker `rtlamr` container while `rtlamr.service`/`rtl_tcp.service` are enabled on the Pi (and vice versa) — confirmed by observation to cause USB resets and dropped decodes on whichever side loses the race.
 
+### ⚠️ Gas units: use `sensor.gas_meter_m3`, not `sensor.gas_meter`
+
+The meter counts **cubic feet** (checked against its dials on 2026-12-31). `sensor.gas_meter` is labelled m³ but holds ft³ / 100, so its values are 2.83 times too low. It is kept unchanged because correcting it would record a false jump of about 2,700 m³ in HA's statistics. `sensor.gas_meter_m3` (same script, `scripts/rtlamr_mqtt.py`) is in real m³ but only has history from 2026-12-31. `scripts/export_daily_dataset.py` converts the old sensor, so `gas_m3` in the dataset is real m³.
+
 ### RTL-SDR hardening (native pipeline)
 
 Three pieces make the production gas pipeline survive dongle hiccups. `deploy.sh` rsyncs the watchdog script but installs none of them; the modprobe file needs sudo, the cron entry doesn't:

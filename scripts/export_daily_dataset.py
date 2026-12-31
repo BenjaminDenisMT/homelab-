@@ -8,6 +8,12 @@ Reads Home Assistant's long-term *hourly statistics* (kept forever, unlike the
     python3 scripts/export_daily_dataset.py --db copy.db     # use a local copy of the DB instead
     python3 scripts/export_daily_dataset.py -o out.csv --host ben@other-pi
 
+Gas unit
+--------
+sensor.gas_meter is labelled m3 but holds cubic feet / 100, so it is converted
+here (GAS_TO_M3). It is used rather than the correct sensor.gas_meter_m3 because
+it has the full history; that one only starts on 2026-12-31.
+
 Gas outages
 -----------
 sensor.gas_meter is a running total, so the *total* used across an outage is
@@ -45,6 +51,7 @@ HEATING_SEASON_START = "2026-10-28"  # fit the temp->gas line only from here on
 
 HYDRO = "hydroqc:maison_hourly_consumption"
 GAS = "sensor.gas_meter"
+GAS_TO_M3 = 100 * 0.0283168466  # its unit is really 100 ft3, not m3
 TEMP = [
     "sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature",
     "sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature",
@@ -118,7 +125,7 @@ def build(stats):
     t_mean, t_min, t_max = avg_over(TEMP, 1), extreme(TEMP, 2, min), extreme(TEMP, 3, max)
     h_mean = avg_over(HUMID, 1)
 
-    gas_end = daily_agg(stats[GAS], 4, lambda v: v[-1])  # last cumulative reading of each day
+    gas_end = daily_agg(stats[GAS], 4, lambda v: v[-1] * GAS_TO_M3)  # last cumulative reading of each day
     first_gas = min(gas_end)
     all_days = sorted(set(hydro_by_day) | set(t_mean) | set(gas_end))
     start = dt.date.fromisoformat(all_days[0])
@@ -153,7 +160,7 @@ def build(stats):
         before = carried[(dt.date.fromisoformat(s) - dt.timedelta(1)).isoformat()]
         after = carried[e]
         total = round(after - before, 2)
-        w = [max(a + b * t_mean.get(d, mean([p[0] for p in pts])), 0.02) for d in block]
+        w = [max(a + b * t_mean.get(d, mean([p[0] for p in pts])), 0.05) for d in block]
         vals = [round(total * x / sum(w), 2) for x in w]
         vals[-1] = round(total - sum(vals[:-1]), 2)
         for d, v in zip(block, vals):
