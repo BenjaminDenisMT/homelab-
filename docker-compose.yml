@@ -33,6 +33,7 @@ services:
       TZ: America/Toronto
     volumes:
       - /home/ben/homeassistant:/config
+      - /run/dbus:/run/dbus:ro    # host Bluetooth (BlueZ over D-Bus)
     depends_on:
       - mosquitto
 

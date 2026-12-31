@@ -1,0 +1,37 @@
+# Gas heating run time from the Nest, used to tune the boiler curve (config/esphome/BOILER.md).
+# Google only gives the current heating state, so nothing is counted before this is installed.
+#
+# Live location: /home/ben/homeassistant/packages/nest_heating.yaml. Needs this in configuration.yaml:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# then a Home Assistant restart. ha-automations.sh does not deploy this file.
+
+template:
+  - binary_sensor:
+      - name: Gas heating
+        unique_id: nest_gas_heating
+        device_class: heat
+        availability: "{{ has_value('climate.hallway') }}"
+        state: "{{ state_attr('climate.hallway', 'hvac_action') == 'heating' }}"
+
+sensor:
+  # Both reset at midnight. total_increasing keeps the daily values in long-term statistics.
+  - platform: history_stats
+    name: Gas heating hours today
+    unique_id: nest_gas_heating_hours_today
+    entity_id: binary_sensor.gas_heating
+    state: 'on'
+    type: time
+    start: "{{ today_at('00:00') }}"
+    end: "{{ now() }}"
+    state_class: total_increasing
+  # A Nest dropout in the middle of a heating cycle counts as an extra cycle.
+  - platform: history_stats
+    name: Gas heating cycles today
+    unique_id: nest_gas_heating_cycles_today
+    entity_id: binary_sensor.gas_heating
+    state: 'on'
+    type: count
+    start: "{{ today_at('00:00') }}"
+    end: "{{ now() }}"
+    state_class: total_increasing

@@ -1,6 +1,7 @@
 - id: '1782585271581'
-  alias: Carrier Chambre — Auto Dry/Cool Humidity
-  description: Dry above 55% humidity, Cool below 45% (only when already in cool/dry)
+  alias: Carrier Chambre — Auto Dry Humidity
+  description: Above 55% humidity while heating or cooling, switch to Dry. Below
+    45%, restore the previous mode and setpoint (heat or cool).
   triggers:
   - entity_id: sensor.air_conditioner_fd4038_air_conditioner_indoor_humidity
     above: 55
@@ -14,18 +15,23 @@
       minutes: 5
     id: humidity_low
     trigger: numeric_state
-  conditions:
-  - condition: state
-    entity_id: climate.air_conditioner_fd4038_air_conditioner
-    state:
-    - cool
-    - dry
+  conditions: []
   actions:
   - choose:
     - conditions:
       - condition: trigger
         id: humidity_high
+      - condition: state
+        entity_id: climate.air_conditioner_fd4038_air_conditioner
+        state:
+        - cool
+        - heat
       sequence:
+      - action: scene.create
+        data:
+          scene_id: carrier_chambre_before_dry
+          snapshot_entities:
+          - climate.air_conditioner_fd4038_air_conditioner
       - target:
           entity_id: climate.air_conditioner_fd4038_air_conditioner
         data:
@@ -34,16 +40,34 @@
     - conditions:
       - condition: trigger
         id: humidity_low
+      - condition: state
+        entity_id: climate.air_conditioner_fd4038_air_conditioner
+        state: dry
       sequence:
-      - target:
-          entity_id: climate.air_conditioner_fd4038_air_conditioner
-        data:
-          hvac_mode: cool
-        action: climate.set_hvac_mode
+      - if:
+        - condition: template
+          value_template: "{{ states('scene.carrier_chambre_before_dry') not in ['unknown', 'unavailable'] }}"
+        then:
+        - action: scene.turn_on
+          target:
+            entity_id: scene.carrier_chambre_before_dry
+        - action: scene.delete
+          target:
+            entity_id: scene.carrier_chambre_before_dry
+        else:
+        # Snapshot lost (HA restarted while drying): heat if the room is below
+        # setpoint, otherwise cool.
+        - target:
+            entity_id: climate.air_conditioner_fd4038_air_conditioner
+          data:
+            hvac_mode: "{{ 'heat' if state_attr('climate.air_conditioner_fd4038_air_conditioner', 'current_temperature') | float(0)
+              < state_attr('climate.air_conditioner_fd4038_air_conditioner', 'temperature') | float(0) else 'cool' }}"
+          action: climate.set_hvac_mode
   mode: single
 - id: '1782591896903'
-  alias: Carrier Cuisine — Auto Dry/Cool Humidity
-  description: Dry above 55% humidity, Cool below 45% (only when already in cool/dry)
+  alias: Carrier Cuisine — Auto Dry Humidity
+  description: Above 55% humidity while heating or cooling, switch to Dry. Below
+    45%, restore the previous mode and setpoint (heat or cool).
   triggers:
   - entity_id: sensor.kitchen_carrier_cuisine_air_conditioner_indoor_humidity
     above: 55
@@ -57,18 +81,23 @@
       minutes: 5
     id: humidity_low
     trigger: numeric_state
-  conditions:
-  - condition: state
-    entity_id: climate.kitchen_carrier_cuisine_air_conditioner
-    state:
-    - cool
-    - dry
+  conditions: []
   actions:
   - choose:
     - conditions:
       - condition: trigger
         id: humidity_high
+      - condition: state
+        entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+        state:
+        - cool
+        - heat
       sequence:
+      - action: scene.create
+        data:
+          scene_id: carrier_cuisine_before_dry
+          snapshot_entities:
+          - climate.kitchen_carrier_cuisine_air_conditioner
       - target:
           entity_id: climate.kitchen_carrier_cuisine_air_conditioner
         data:
@@ -77,10 +106,213 @@
     - conditions:
       - condition: trigger
         id: humidity_low
+      - condition: state
+        entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+        state: dry
       sequence:
-      - target:
-          entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+      - if:
+        - condition: template
+          value_template: "{{ states('scene.carrier_cuisine_before_dry') not in ['unknown', 'unavailable'] }}"
+        then:
+        - action: scene.turn_on
+          target:
+            entity_id: scene.carrier_cuisine_before_dry
+        - action: scene.delete
+          target:
+            entity_id: scene.carrier_cuisine_before_dry
+        else:
+        # Snapshot lost (HA restarted while drying): heat if the room is below
+        # setpoint, otherwise cool.
+        - target:
+            entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+          data:
+            hvac_mode: "{{ 'heat' if state_attr('climate.kitchen_carrier_cuisine_air_conditioner', 'current_temperature') | float(0)
+              < state_attr('climate.kitchen_carrier_cuisine_air_conditioner', 'temperature') | float(0) else 'cool' }}"
+          action: climate.set_hvac_mode
+  mode: single
+- id: 'bi_energy_gas_switchover'
+  alias: Bi-energy — Heat pumps / gas switchover
+  description: Below -12 C outdoors for 15 min, heat with gas (Nest) and turn the
+    heat pumps off. Above -10 C for 2 h, go back to the heat pumps. The heat pumps
+    are only turned off once the Nest confirms it is heating. While on gas the Nest is
+    set to 19.5 C below -11 C outdoors and 19 C above it; on heat pumps it stays at 17 C
+    as a backup. Needs the helper
+    input_boolean.bi_energy_gas_active.
+  variables:
+    heat_pump_setpoint: 20.5
+    gas_setpoint: 19.5
+    gas_setpoint_milder: 19
+    gas_standby_setpoint: 17
+  triggers:
+  # Average of whichever outdoor sensors are available; none available = no switch.
+  - trigger: template
+    id: cold
+    value_template: >-
+      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
+                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
+                 | map('states') | select('is_number') | map('float') | list %}
+      {{ t | count > 0 and (t | sum / t | count) < -12 }}
+    for:
+      minutes: 15
+  - trigger: template
+    id: mild
+    value_template: >-
+      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
+                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
+                 | map('states') | select('is_number') | map('float') | list %}
+      {{ t | count > 0 and (t | sum / t | count) > -10 }}
+    for:
+      hours: 2
+  # Only change the Nest setpoint, and only while on gas.
+  - trigger: template
+    id: gas_colder
+    value_template: >-
+      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
+                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
+                 | map('states') | select('is_number') | map('float') | list %}
+      {{ t | count > 0 and (t | sum / t | count) < -11 }}
+    for:
+      minutes: 15
+  - trigger: template
+    id: gas_milder
+    value_template: >-
+      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
+                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
+                 | map('states') | select('is_number') | map('float') | list %}
+      {{ t | count > 0 and (t | sum / t | count) >= -11 }}
+    for:
+      minutes: 15
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: cold
+      - condition: state
+        entity_id: input_boolean.bi_energy_gas_active
+        state: 'off'
+      sequence:
+      # The Nest refuses a setpoint while in eco.
+      - action: climate.set_preset_mode
+        continue_on_error: true
+        target:
+          entity_id: climate.hallway
         data:
-          hvac_mode: cool
-        action: climate.set_hvac_mode
+          preset_mode: none
+      - action: climate.set_hvac_mode
+        continue_on_error: true
+        target:
+          entity_id: climate.hallway
+        data:
+          hvac_mode: heat
+      - action: climate.set_temperature
+        continue_on_error: true
+        target:
+          entity_id: climate.hallway
+        data:
+          temperature: "{{ gas_setpoint }}"
+      - wait_template: >-
+          {{ is_state('climate.hallway', 'heat')
+             and (state_attr('climate.hallway', 'temperature') | float(0) - gas_setpoint) | abs < 0.3 }}
+        timeout:
+          minutes: 2
+        continue_on_timeout: true
+      - if:
+        - condition: template
+          value_template: "{{ wait.completed }}"
+        then:
+        - action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.bi_energy_gas_active
+        - action: climate.set_hvac_mode
+          target:
+            entity_id:
+            - climate.air_conditioner_fd4038_air_conditioner
+            - climate.kitchen_carrier_cuisine_air_conditioner
+          data:
+            hvac_mode: 'off'
+        else:
+        - action: persistent_notification.create
+          data:
+            notification_id: bi_energy
+            title: Bi-energy — gas switchover failed
+            message: It is below -12 C but the Nest did not confirm heating. The heat
+              pumps were left running.
+    - conditions:
+      - condition: trigger
+        id: mild
+      - condition: state
+        entity_id: input_boolean.bi_energy_gas_active
+        state: 'on'
+      sequence:
+      - action: climate.set_temperature
+        target:
+          entity_id:
+          - climate.air_conditioner_fd4038_air_conditioner
+          - climate.kitchen_carrier_cuisine_air_conditioner
+        data:
+          hvac_mode: heat
+          temperature: "{{ heat_pump_setpoint }}"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.bi_energy_gas_active
+      # Gas stays on standby at a low setpoint as a backup.
+      - action: climate.set_temperature
+        continue_on_error: true
+        target:
+          entity_id: climate.hallway
+        data:
+          temperature: "{{ gas_standby_setpoint }}"
+    - conditions:
+      - condition: trigger
+        id:
+        - gas_colder
+        - gas_milder
+      - condition: state
+        entity_id: input_boolean.bi_energy_gas_active
+        state: 'on'
+      sequence:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.hallway
+        data:
+          temperature: "{{ gas_setpoint if trigger.id == 'gas_colder' else gas_setpoint_milder }}"
+  mode: single
+- id: 'nest_data_alert'
+  alias: Nest — Offline or frozen data alert
+  description: Notify when the Nest has been unavailable for 15 min, or when neither its
+    temperature nor its humidity has changed for 12 h. Clears itself on recovery.
+  # Polled rather than triggered on a state change, so it also catches a Nest that is
+  # already offline when Home Assistant starts.
+  triggers:
+  - trigger: time_pattern
+    minutes: /15
+  conditions: []
+  actions:
+  - variables:
+      offline: >-
+        {{ not has_value('climate.hallway')
+           and (states.climate.hallway is none
+                or now() - states.climate.hallway.last_changed > timedelta(minutes=15)) }}
+      frozen: >-
+        {{ has_value('sensor.hallway_temperature') and has_value('sensor.hallway_humidity')
+           and now() - states.sensor.hallway_temperature.last_changed > timedelta(hours=12)
+           and now() - states.sensor.hallway_humidity.last_changed > timedelta(hours=12) }}
+  - if:
+    - condition: template
+      value_template: "{{ offline or frozen }}"
+    then:
+    - action: persistent_notification.create
+      data:
+        notification_id: nest_data
+        title: "Nest {{ 'offline' if offline else 'data frozen' }}"
+        message: >-
+          {{ 'Home Assistant cannot reach the Nest.' if offline
+             else 'The Nest temperature and humidity have not changed for 12 hours.' }}
+          Gas switchover and heating stats are unreliable until this is fixed. Check
+          Settings > Devices & services > Nest.
+    else:
+    - action: persistent_notification.dismiss
+      data:
+        notification_id: nest_data
   mode: single

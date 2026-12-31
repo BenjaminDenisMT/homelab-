@@ -20,6 +20,10 @@ This repo is developed from Windows/WSL and deployed to the Pi over SSH — it i
 ./scripts/ha-automations.sh push     # upload, validate, reload (needs HA_TOKEN)
 ./scripts/ha-automations.sh pull     # bring HA-UI edits back into the repo
 
+# Daily ML dataset (gas, kWh, outdoor temp, humidity) from HA's long-term stats -> data/daily_dataset.csv (git-ignored)
+# Gas outage days are filled from the known meter total and flagged gas_imputed=1 (see GAS_OUTAGES in the script)
+python3 scripts/export_daily_dataset.py
+
 # homelab CLI (run on the Pi, inside the venv deploy.sh creates)
 source .venv/bin/activate
 homelab status                       # service reachability table
@@ -82,8 +86,16 @@ Three pieces make the production gas pipeline survive dongle hiccups. `deploy.sh
 
 Gas meter value only changes when gas is used, and HA doesn't bump `last_updated` for an unchanged value, so a flat `sensor.gas_meter` is normal — check the `rtlamr` journal for `Consumption:` lines to confirm the meter is actually being heard. The stopped Docker `rtlamr` container was removed; never start one while the systemd services are enabled.
 
+### Boiler weather compensation (ESP32 → Knight 0-10 V BMS input, not yet built or flashed)
+
+The gas boiler is a **Lochinvar Knight KBN081-286** (not OpenTherm). `config/esphome/boiler.yaml` (+ `BOILER.md`: wiring, installer settings, unknowns to test on site, tuning) is ESPHome firmware for an ESP32 that sets the boiler's supply-water setpoint from outdoor temperature (heating curve) through a GP8403 (DFR0971) I2C DAC on the BMS input (`V = 2 + (T - 40) / 5`, clamped 2-10 V; BMS IN terminals 33+/34-, RATE OUT 39+/40- read back on GPIO34 via a 33k/10k divider). The existing thermostat relay on Demand 1 still does the on/off call for heat. Boot output is 2 V; if HA is gone > 10 min or outdoor temp is unknown it uses a fixed fallback temperature (not 0 V). BMS IN impedance/abs max and what the boiler does at 0 V are **unknown** (test on site). Validated against the Pi's ESPHome (2026.12.3) with `esphome config`/`compile`; the Pi's `/home/ben/esphome/` only holds an empty `secrets.yaml`, so Wi-Fi/API/OTA secrets must be added before flashing. Inputs are the two mini-split outdoor sensors (HA native API). `scripts/export_daily_dataset.py` produces the daily gas/kWh/outdoor-temp dataset for tuning.
+
 ### Deployment model
 
 `scripts/deploy.sh` rsyncs the repo to `/home/ben/homelab` on the Pi and `pip install -e .` into a venv there. It does **not** deploy `docker-compose.yml`, the systemd unit files, or `scripts/rtlamr_mqtt.py` to their live locations (`/etc/systemd/system/`, `/home/ben/rtlamr_mqtt.py`) — those are tracked here for reference/history but must be copied into place and `systemctl daemon-reload`'d manually. The one exception: deploy.sh symlinks `config/rtlamr.yml` to `/home/ben/rtlamr/config.yml`, but only if that file doesn't already exist — it will not overwrite local edits made directly on the Pi, so the repo and the live file can silently drift (this has happened before; verify with `ssh <pi> cat /home/ben/rtlamr/config.yml` before assuming the repo copy is current).
 
 Home Assistant's own config (`/home/ben/homeassistant`, mounted into the `homeassistant` container) is mostly not tracked here — it's managed through the HA UI/`.storage` on the Pi. **Exception: automations.** `config/homeassistant/automations.yaml` is the source of truth for `/home/ben/homeassistant/automations.yaml`. Edit the repo copy and run `./scripts/ha-automations.sh push` (backs up the live file, uploads, runs HA's config check, restores the backup on failure, then reloads automations via the API — needs `HA_TOKEN` in `.env`). If someone edits automations in the HA UI, the live file drifts; run `./scripts/ha-automations.sh diff` to detect it and `pull` to bring UI edits back into the repo. `deploy.sh` does not touch this file.
+
+`config/homeassistant/packages/nest_heating.yaml` (daily gas heating hours and cycles from the Nest, for boiler curve tuning) is an HA package that neither `deploy.sh` nor `ha-automations.sh` deploys. Copy it to `/home/ben/homeassistant/packages/` by hand, add `homeassistant: packages: !include_dir_named packages` to the live `configuration.yaml`, and restart HA. The Nest's data froze silently for weeks in Dec 2026 (hallway stuck at 20.3 °C in long-term stats), so don't use `sensor.hallway_temperature` history from that period; the `nest_data_alert` automation now watches for this.
+
+`climate.hallway` / `sensor.hallway_temperature` report the Nest's **active room sensor**, not necessarily the hallway. As of 2026-12-31 that is Marie's office (coldest room, two outside walls, about 2.5 °C below the hallway thermostat), so Nest setpoints apply to that room. Google's API exposes neither the other room sensors, nor which one is active, nor the Nest schedule.
