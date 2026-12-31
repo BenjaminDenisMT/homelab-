@@ -1,0 +1,137 @@
+# How fast the house warms up and cools down, used to tune the boiler's outdoor reset curve.
+# Google's API does not share what the Nest has learned, so this measures it. Each sensor
+# gets a new value when a heating or cooling period ends:
+#   - Warm-up speed gas only: radiators alone. The one to use for the curve.
+#   - Warm-up speed gas and heat pumps: both running, so it overstates what the radiators do.
+#   - Cooling speed: all heating off. The first hour is skipped (radiators are still hot).
+#
+# Not counted: warm-ups under 45 min, cooling under 2 h (after the skipped hour), periods cut
+# by a Nest or heat pump dropout, and periods when the Nest temperature has not moved for 6 h
+# (it freezes). The Nest reports in steps of up to 0.5 C, so compare averages, not single runs.
+# Temperatures come from the Nest's active sensor (Marie's office): changing it breaks the
+# comparison. A heat pump counts as running unless it is off or in freeze protection.
+# Between periods the last value stays, so graphs and long-term statistics repeat it.
+#
+# Live location: /home/ben/homeassistant/packages/heating_speed.yaml. After copying it, run the
+# template.reload service; no restart needed. ha-automations.sh does not deploy this file.
+
+template:
+  # gas_only, gas_and_heat_pumps, heat_pumps, off or no_data, with the readings at the start.
+  - triggers:
+      - trigger: state
+        entity_id:
+          - climate.hallway
+          - climate.air_conditioner_fd4038_air_conditioner
+          - climate.kitchen_carrier_cuisine_air_conditioner
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: homeassistant
+        event: start
+        id: restart
+    variables:
+      phase: >-
+        {% set pumps = ['climate.air_conditioner_fd4038_air_conditioner',
+                        'climate.kitchen_carrier_cuisine_air_conditioner'] %}
+        {% set ns = namespace(running=false) %}
+        {% for p in pumps if not is_state(p, 'off') and not is_state_attr(p, 'preset_mode', 'freeze protection') %}
+          {% set ns.running = true %}
+        {% endfor %}
+        {% set gas = is_state_attr('climate.hallway', 'hvac_action', 'heating') %}
+        {% if not (has_value('climate.hallway') and pumps | select('has_value') | list | count == 2)
+              or not is_number(state_attr('climate.hallway', 'current_temperature')) %}no_data
+        {% elif gas %}{{ 'gas_and_heat_pumps' if ns.running else 'gas_only' }}
+        {% else %}{{ 'heat_pumps' if ns.running else 'off' }}
+        {% endif %}
+      new_phase: "{{ trigger.id == 'restart' or not is_state('sensor.house_heating_phase', phase) }}"
+      # When off, the start keeps moving for the first hour.
+      new_start: >-
+        {% set since = state_attr('sensor.house_heating_phase', 'since') | as_datetime(none) %}
+        {{ new_phase or since is none or (phase == 'off' and now() - since < timedelta(hours=1)) }}
+    sensor:
+      - name: House heating phase
+        unique_id: house_heating_phase
+        icon: mdi:radiator
+        state: "{{ phase }}"
+        attributes:
+          since: "{{ now().isoformat() if new_phase or not this.attributes.get('since') else this.attributes.since }}"
+          start_time: "{{ now().isoformat() if new_start else this.attributes.get('start_time') }}"
+          start_temperature: >-
+            {{ state_attr('climate.hallway', 'current_temperature') if new_start
+               else this.attributes.get('start_temperature') }}
+          start_outdoor: >-
+            {{ states('sensor.house_outdoor_temperature') | float(none) if new_start
+               else this.attributes.get('start_outdoor') }}
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.house_heating_phase
+        from: gas_only
+        not_to: [no_data, unknown, unavailable]
+    conditions: &warm_up_conditions
+      - condition: template
+        value_template: >-
+          {% set a = trigger.from_state.attributes %}
+          {% set start = a.get('start_time') | as_datetime(none) %}
+          {{ start is not none and now() - start >= timedelta(minutes=45)
+             and is_number(a.get('start_temperature'))
+             and has_value('sensor.hallway_temperature')
+             and now() - states.sensor.hallway_temperature.last_changed < timedelta(hours=6) }}
+    sensor:
+      - name: Warm-up speed gas only
+        unique_id: warm_up_speed_gas_only
+        icon: mdi:thermometer-chevron-up
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: &warm_up_state >-
+          {% set a = trigger.from_state.attributes %}
+          {% set hours = (now() - a.start_time | as_datetime).total_seconds() / 3600 %}
+          {{ ((state_attr('climate.hallway', 'current_temperature') - a.start_temperature) / hours) | round(2) }}
+        attributes: &period_attributes
+          start_time: "{{ trigger.from_state.attributes.start_time }}"
+          hours: "{{ ((now() - trigger.from_state.attributes.start_time | as_datetime).total_seconds() / 3600) | round(2) }}"
+          start_temperature: "{{ trigger.from_state.attributes.start_temperature }}"
+          end_temperature: "{{ state_attr('climate.hallway', 'current_temperature') }}"
+          start_outdoor: "{{ trigger.from_state.attributes.start_outdoor }}"
+          end_outdoor: "{{ states('sensor.house_outdoor_temperature') | float(none) }}"
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.house_heating_phase
+        from: gas_and_heat_pumps
+        not_to: [no_data, unknown, unavailable]
+    conditions: *warm_up_conditions
+    sensor:
+      - name: Warm-up speed gas and heat pumps
+        unique_id: warm_up_speed_gas_and_heat_pumps
+        icon: mdi:thermometer-chevron-up
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: *warm_up_state
+        attributes: *period_attributes
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.house_heating_phase
+        from: 'off'
+        not_to: [no_data, unknown, unavailable]
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set a = trigger.from_state.attributes %}
+          {% set start = a.get('start_time') | as_datetime(none) %}
+          {{ start is not none and now() - start >= timedelta(hours=2)
+             and is_number(a.get('start_temperature'))
+             and has_value('sensor.hallway_temperature')
+             and now() - states.sensor.hallway_temperature.last_changed < timedelta(hours=6) }}
+    sensor:
+      # Positive when the house cools down.
+      - name: Cooling speed
+        unique_id: cooling_speed
+        icon: mdi:thermometer-chevron-down
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: >-
+          {% set a = trigger.from_state.attributes %}
+          {% set hours = (now() - a.start_time | as_datetime).total_seconds() / 3600 %}
+          {{ ((a.start_temperature - state_attr('climate.hallway', 'current_temperature')) / hours) | round(2) }}
+        attributes: *period_attributes
