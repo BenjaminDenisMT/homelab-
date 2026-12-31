@@ -34,8 +34,9 @@ substitutions:
   bms_v_low: "2.0"             # volts at bms_t_low  (V = 2 + (T - 40) / 5)
   bms_v_high: "10.0"           # volts at bms_t_high
   # --- Home Assistant inputs ---
-  outdoor_a: sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature
-  outdoor_b: sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature
+  # Heat pump sensors, or the weather service when those are stuck or wrong; see
+  # config/homeassistant/packages/outdoor_temperature.yaml.
+  outdoor: sensor.house_outdoor_temperature
   # Each changes every ~60 s; either one is the heartbeat. An API connection alone is no proof
   # that Home Assistant is alive: log viewers connect too.
   heartbeat_a: sensor.air_conditioner_fd4038_air_conditioner_uptime_days
@@ -185,12 +186,8 @@ number:
 
 sensor:
   - platform: homeassistant
-    id: outdoor_a_s
-    entity_id: ${outdoor_a}
-    internal: true
-  - platform: homeassistant
-    id: outdoor_b_s
-    entity_id: ${outdoor_b}
+    id: outdoor_s
+    entity_id: ${outdoor}
     internal: true
   - platform: homeassistant
     id: heartbeat_a_s
@@ -211,12 +208,8 @@ sensor:
     device_class: temperature
     update_interval: 30s
     lambda: |-
-      float a = id(outdoor_a_s).state, b = id(outdoor_b_s).state;
-      bool ha = a >= -45 && a <= 45, hb = b >= -45 && b <= 45;   // false for NaN too
-      if (ha && hb) return (a + b) / 2.0f;
-      if (ha) return a;
-      if (hb) return b;
-      return NAN;
+      float t = id(outdoor_s).state;
+      return t >= -45 && t <= 45 ? t : NAN;   // NaN fails both tests too
   - platform: template
     id: flow_setpoint
     name: "Flow setpoint (curve)"

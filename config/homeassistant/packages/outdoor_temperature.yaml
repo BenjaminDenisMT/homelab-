@@ -1,0 +1,53 @@
+# One outdoor temperature for the bi-energy automation and the boiler board (boiler.yaml).
+# Heat pump outdoor sensors first; the weather service (weather.forecast_home) when they are:
+#   - stuck: neither has changed for 3 h (seen 2026-12-26, 10 h at exactly 4.0 C), or
+#   - wrong: more than 5 C away from the weather service (seen 2026-12-31, +8.5 C); used
+#     again once within 3 C, so the source does not flip back and forth, or
+#   - unavailable.
+# Weather data older than 3 h is not used (the service was down 2026-12-23 to 26). If both
+# are bad there is no value: the automation does nothing, the board uses its fallback.
+#
+# Live location: /home/ben/homeassistant/packages/outdoor_temperature.yaml. After copying it,
+# run the template.reload service; no restart needed. ha-automations.sh does not deploy this file.
+
+template:
+  - sensor:
+      - name: House outdoor temperature source
+        unique_id: house_outdoor_temperature_source
+        icon: mdi:thermometer-check
+        # heat_pumps, weather or none
+        state: >-
+          {% set ns = namespace(t=[], changed=[]) %}
+          {% for e in ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
+                       'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
+             if is_number(states(e)) and -45 <= states(e) | float <= 45 %}
+            {% set ns.t = ns.t + [states(e) | float] %}
+            {% set ns.changed = ns.changed + [states[e].last_changed] %}
+          {% endfor %}
+          {% set stuck = not ns.t or now() - ns.changed | max > timedelta(hours=3) %}
+          {% set w = state_attr('weather.forecast_home', 'temperature') %}
+          {% set limit = 3 if this is defined and this.state == 'weather' else 5 %}
+          {% if not is_number(w) or now() - states['weather.forecast_home'].last_updated > timedelta(hours=3) %}
+            {{ 'none' if stuck else 'heat_pumps' }}
+          {% elif stuck or (ns.t | sum / ns.t | count - w | float) | abs > limit %}
+            weather
+          {% else %}
+            heat_pumps
+          {% endif %}
+
+      - name: House outdoor temperature
+        unique_id: house_outdoor_temperature
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        availability: "{{ states('sensor.house_outdoor_temperature_source') in ['heat_pumps', 'weather'] }}"
+        state: >-
+          {% if is_state('sensor.house_outdoor_temperature_source', 'weather') %}
+            {{ state_attr('weather.forecast_home', 'temperature') }}
+          {% else %}
+            {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
+                        'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
+                       | map('states') | select('is_number') | map('float')
+                       | select('ge', -45) | select('le', 45) | list %}
+            {{ (t | sum / t | count) | round(1) if t else none }}
+          {% endif %}

@@ -1,7 +1,8 @@
 - id: '1782585271581'
   alias: Carrier Chambre — Auto Dry Humidity
   description: Above 55% humidity while heating or cooling, switch to Dry. Below
-    45%, restore the previous mode and setpoint (heat or cool).
+    45%, restore the previous mode and setpoint (heat or cool). Paused while on gas,
+    so it cannot cancel freeze protection.
   triggers:
   - entity_id: sensor.air_conditioner_fd4038_air_conditioner_indoor_humidity
     above: 55
@@ -15,7 +16,9 @@
       minutes: 5
     id: humidity_low
     trigger: numeric_state
-  conditions: []
+  conditions:
+  - condition: template
+    value_template: "{{ not is_state('input_boolean.bi_energy_gas_active', 'on') }}"
   actions:
   - choose:
     - conditions:
@@ -67,7 +70,8 @@
 - id: '1782591896903'
   alias: Carrier Cuisine — Auto Dry Humidity
   description: Above 55% humidity while heating or cooling, switch to Dry. Below
-    45%, restore the previous mode and setpoint (heat or cool).
+    45%, restore the previous mode and setpoint (heat or cool). Paused while on gas,
+    so it cannot cancel freeze protection.
   triggers:
   - entity_id: sensor.kitchen_carrier_cuisine_air_conditioner_indoor_humidity
     above: 55
@@ -81,7 +85,9 @@
       minutes: 5
     id: humidity_low
     trigger: numeric_state
-  conditions: []
+  conditions:
+  - condition: template
+    value_template: "{{ not is_state('input_boolean.bi_energy_gas_active', 'on') }}"
   actions:
   - choose:
     - conditions:
@@ -132,9 +138,10 @@
   mode: single
 - id: 'bi_energy_gas_switchover'
   alias: Bi-energy — Heat pumps / gas switchover
-  description: Below -12 C outdoors for 15 min, heat with gas (Nest) and turn the
-    heat pumps off. Above -10 C for 2 h, go back to the heat pumps. The heat pumps
-    are only turned off once the Nest confirms it is heating. While on gas the Nest is
+  description: Below -12 C outdoors for 15 min, heat with gas (Nest) and put the
+    heat pumps in freeze protection (about 8 C), or turn off any that does not confirm it.
+    Above -10 C for 2 h, go back to the heat pumps. The heat pumps are only
+    switched once the Nest confirms it is heating. While on gas the Nest is
     set to 19.5 C below -11 C outdoors and 19 C above it; on heat pumps it stays at 17 C
     as a backup. Needs the helper
     input_boolean.bi_energy_gas_active.
@@ -144,42 +151,27 @@
     gas_setpoint_milder: 19
     gas_standby_setpoint: 17
   triggers:
-  # Average of whichever outdoor sensors are available; none available = no switch.
+  # packages/outdoor_temperature.yaml: heat pump sensors, or the weather service when those
+  # are stuck or wrong. No value = no switch.
   - trigger: template
     id: cold
-    value_template: >-
-      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
-                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
-                 | map('states') | select('is_number') | map('float') | list %}
-      {{ t | count > 0 and (t | sum / t | count) < -12 }}
+    value_template: "{{ states('sensor.house_outdoor_temperature') | float(99) < -12 }}"
     for:
       minutes: 15
   - trigger: template
     id: mild
-    value_template: >-
-      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
-                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
-                 | map('states') | select('is_number') | map('float') | list %}
-      {{ t | count > 0 and (t | sum / t | count) > -10 }}
+    value_template: "{{ states('sensor.house_outdoor_temperature') | float(-99) > -10 }}"
     for:
       hours: 2
   # Only change the Nest setpoint, and only while on gas.
   - trigger: template
     id: gas_colder
-    value_template: >-
-      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
-                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
-                 | map('states') | select('is_number') | map('float') | list %}
-      {{ t | count > 0 and (t | sum / t | count) < -11 }}
+    value_template: "{{ states('sensor.house_outdoor_temperature') | float(99) < -11 }}"
     for:
       minutes: 15
   - trigger: template
     id: gas_milder
-    value_template: >-
-      {% set t = ['sensor.air_conditioner_fd4038_air_conditioner_outdoor_temperature',
-                  'sensor.kitchen_carrier_cuisine_air_conditioner_outdoor_temperature']
-                 | map('states') | select('is_number') | map('float') | list %}
-      {{ t | count > 0 and (t | sum / t | count) >= -11 }}
+    value_template: "{{ states('sensor.house_outdoor_temperature') | float(-99) >= -11 }}"
     for:
       minutes: 15
   conditions: []
@@ -224,13 +216,45 @@
         - action: input_boolean.turn_on
           target:
             entity_id: input_boolean.bi_energy_gas_active
-        - action: climate.set_hvac_mode
+        # Freeze protection only works in heat mode. Lowest setpoint first, so a unit
+        # that misses the preset does not keep heating to the normal setpoint.
+        - action: climate.set_temperature
+          continue_on_error: true
           target:
             entity_id:
             - climate.air_conditioner_fd4038_air_conditioner
             - climate.kitchen_carrier_cuisine_air_conditioner
           data:
-            hvac_mode: 'off'
+            hvac_mode: heat
+            temperature: 17
+        - delay:
+            seconds: 5
+        - action: climate.set_preset_mode
+          continue_on_error: true
+          target:
+            entity_id:
+            - climate.air_conditioner_fd4038_air_conditioner
+            - climate.kitchen_carrier_cuisine_air_conditioner
+          data:
+            preset_mode: freeze protection
+        - wait_template: >-
+            {{ is_state_attr('climate.air_conditioner_fd4038_air_conditioner', 'preset_mode', 'freeze protection')
+               and is_state_attr('climate.kitchen_carrier_cuisine_air_conditioner', 'preset_mode', 'freeze protection') }}
+          timeout:
+            minutes: 1
+          continue_on_timeout: true
+        - if:
+          - condition: template
+            value_template: "{{ not wait.completed }}"
+          then:
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: >-
+                {{ ['climate.air_conditioner_fd4038_air_conditioner',
+                    'climate.kitchen_carrier_cuisine_air_conditioner']
+                   | reject('is_state_attr', 'preset_mode', 'freeze protection') | list }}
+            data:
+              hvac_mode: 'off'
         else:
         - action: persistent_notification.create
           data:
@@ -245,6 +269,17 @@
         entity_id: input_boolean.bi_energy_gas_active
         state: 'on'
       sequence:
+      # Leave freeze protection first, or the setpoint may be ignored.
+      - action: climate.set_preset_mode
+        continue_on_error: true
+        target:
+          entity_id:
+          - climate.air_conditioner_fd4038_air_conditioner
+          - climate.kitchen_carrier_cuisine_air_conditioner
+        data:
+          preset_mode: none
+      - delay:
+          seconds: 5
       - action: climate.set_temperature
         target:
           entity_id:

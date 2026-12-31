@@ -45,8 +45,10 @@ so the mapping stays consistent).
 ## Behaviour (firmware)
 
 - **At boot:** output 2 V (= 40 C, the lowest setpoint).
-- **Normal:** curve from the two mini-split outdoor sensors (averaged), recalculated every 10 s. A reading
-  outside -45..45 C is ignored: the other sensor is used, or the fallback if both are bad.
+- **Normal:** curve from Home Assistant's `sensor.house_outdoor_temperature`, recalculated every 10 s. That
+  sensor averages the two mini-split outdoor sensors and switches to the weather service when they are
+  stuck or wrong (`config/homeassistant/packages/outdoor_temperature.yaml`, which must be installed first).
+  A value outside -45..45 C counts as unknown.
 - **`Flow min` set above `Flow max`:** `Flow max` wins.
 - **No heartbeat from Home Assistant for more than 10 min, or outdoor temperature unknown:** a fixed
   **fallback temperature** (default 55 C, number `Fallback flow`, kept within `Flow min`..`Flow max`), not
