@@ -1,4 +1,4 @@
-# Knight KBN081-286 weather compensation (ESP32 + GP8403 DAC, 0-10 V BMS input)
+# Knight KBN106 weather compensation (ESP32 + GP8403 DAC, 0-10 V BMS input)
 
 `boiler.yaml` makes an ESP32 set the Lochinvar Knight's supply-water setpoint from the outdoor
 temperature (a heating curve). The Knight is **not** OpenTherm: it takes 0-10 V on its BMS input.

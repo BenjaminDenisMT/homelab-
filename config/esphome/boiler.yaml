@@ -1,4 +1,4 @@
-# Lochinvar Knight KBN081-286: weather-compensated setpoint over the 0-10 V BMS input.
+# Lochinvar Knight KBN106: weather-compensated setpoint over the 0-10 V BMS input.
 #
 #   outdoor temp --(heating curve, on this ESP32)--> flow setpoint (40-80 C)
 #   flow setpoint --> V = 2 + (T - 40) / 5, clamped 2-10 V --> GP8403 (DFR0971) I2C DAC --> Knight "BMS IN" 33+/34-
