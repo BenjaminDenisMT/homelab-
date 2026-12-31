@@ -313,6 +313,79 @@
         data:
           temperature: "{{ gas_setpoint if trigger.id == 'gas_colder' else gas_setpoint_milder }}"
   mode: single
+- id: 'bi_energy_gas_failsafe'
+  alias: Bi-energy — Gas heating failure
+  description: While the house is on gas, turn the heat pumps back on and alert the phone
+    if it gets cold indoors (Nest below 17 C, or either heat pump's room below 16 C). Gives the
+    gas 2 h after a switchover to warm the house. Gas mode stays on, so the house does not
+    switch back to a boiler that may be broken, and the normal return above -10 C still works.
+  variables:
+    heat_pump_setpoint: 20.5
+    heat_pumps:
+    - climate.air_conditioner_fd4038_air_conditioner
+    - climate.kitchen_carrier_cuisine_air_conditioner
+  # Polled, so it also works after a restart and tries again if a heat pump did not respond.
+  triggers:
+  - trigger: time_pattern
+    minutes: /15
+  conditions:
+  - condition: state
+    entity_id: input_boolean.bi_energy_gas_active
+    state: 'on'
+    for:
+      hours: 2
+  # An unavailable thermostat has no temperature and is ignored.
+  - condition: template
+    value_template: >-
+      {{ state_attr('climate.hallway', 'current_temperature') | float(99) < 17
+         or heat_pumps | map('state_attr', 'current_temperature') | map('float', 99) | min < 16 }}
+  # Stop once both heat pumps are heating normally.
+  - condition: template
+    value_template: &heat_pumps_not_heating >-
+      {% set ns = namespace(waiting=false) %}
+      {% for p in heat_pumps if not is_state(p, 'heat')
+           or is_state_attr(p, 'preset_mode', 'freeze protection')
+           or state_attr(p, 'temperature') | float(0) < 19 %}
+        {% set ns.waiting = true %}
+      {% endfor %}
+      {{ ns.waiting }}
+  actions:
+  # Leave freeze protection first, or the setpoint may be ignored.
+  - action: climate.set_preset_mode
+    continue_on_error: true
+    target:
+      entity_id: "{{ heat_pumps }}"
+    data:
+      preset_mode: none
+  - delay:
+      seconds: 5
+  - action: climate.set_temperature
+    continue_on_error: true
+    target:
+      entity_id: "{{ heat_pumps }}"
+    data:
+      hvac_mode: heat
+      temperature: "{{ heat_pump_setpoint }}"
+  - delay:
+      minutes: 1
+  - variables:
+      still_waiting: *heat_pumps_not_heating
+      alert_title: "{{ 'Gas heating failed, heat pumps NOT confirmed' if still_waiting else 'Gas heating failed, heat pumps back on' }}"
+      alert_message: >-
+        Nest room: {{ state_attr('climate.hallway', 'current_temperature') | default('unknown', true) }} C.
+        {{ 'At least one heat pump did not respond. Check them now; trying again in 15 minutes.' if still_waiting
+           else 'Check the boiler for a fault code.' }}
+  - action: persistent_notification.create
+    data:
+      notification_id: bi_energy_failsafe
+      title: "{{ alert_title }}"
+      message: "{{ alert_message }}"
+  - action: notify.mobile_app_iphone
+    continue_on_error: true
+    data:
+      title: "{{ alert_title }}"
+      message: "{{ alert_message }}"
+  mode: single
 - id: 'nest_data_alert'
   alias: Nest — Offline or frozen data alert
   description: Notify when the Nest has been unavailable for 15 min, or when neither its
