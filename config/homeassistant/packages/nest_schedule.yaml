@@ -7,8 +7,8 @@
 automation:
   - id: nest_schedule
     alias: Nest — Daily schedule
-    description: 19 C at 8:15, 19.5 C at 18:00, 16.5 C at 23:00. Manual changes last until
-      the next scheduled time. Skipped when the Nest is off, in eco, or during the
+    description: 18 C, set again at 8:15, 18:00 and 23:00 so that manual changes last only
+      until the next of those times. Skipped when the Nest is off, in eco, or during the
       bi-energy gas switchover.
     triggers:
     - trigger: time
@@ -36,9 +36,9 @@ automation:
         entity_id: input_boolean.bi_energy_gas_active
         state: 'on'
     - variables:
-        scheduled_temperature: >-
-          {% set m = now().hour * 60 + now().minute %}
-          {{ 16.5 if m < 495 or m >= 1380 else 19 if m < 1080 else 19.5 }}
+        # Kept low because above -12 C outdoors the heat pumps heat for about a third of
+        # the cost of gas. Before 2027-01-01: 19 C by day, 19.5 C in the evening.
+        scheduled_temperature: 18
     - action: climate.set_temperature
       continue_on_error: true
       target:
