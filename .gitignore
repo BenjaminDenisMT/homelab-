@@ -7,3 +7,4 @@ venv/
 .vscode/*
 !.vscode/settings.json
 data/
+docs/
