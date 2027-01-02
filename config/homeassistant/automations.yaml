@@ -146,7 +146,8 @@
     as a backup. Needs the helper
     input_boolean.bi_energy_gas_active.
   variables:
-    heat_pump_setpoint: 20.5
+    bedroom_heat_pump_setpoint: 20.5
+    kitchen_heat_pump_setpoint: 22.5
     gas_setpoint: 19.5
     gas_setpoint_milder: 19
     gas_standby_setpoint: 17
@@ -282,12 +283,16 @@
           seconds: 5
       - action: climate.set_temperature
         target:
-          entity_id:
-          - climate.air_conditioner_fd4038_air_conditioner
-          - climate.kitchen_carrier_cuisine_air_conditioner
+          entity_id: climate.air_conditioner_fd4038_air_conditioner
         data:
           hvac_mode: heat
-          temperature: "{{ heat_pump_setpoint }}"
+          temperature: "{{ bedroom_heat_pump_setpoint }}"
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+        data:
+          hvac_mode: heat
+          temperature: "{{ kitchen_heat_pump_setpoint }}"
       - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.bi_energy_gas_active
@@ -320,7 +325,8 @@
     gas 2 h after a switchover to warm the house. Gas mode stays on, so the house does not
     switch back to a boiler that may be broken, and the normal return above -10 C still works.
   variables:
-    heat_pump_setpoint: 20.5
+    bedroom_heat_pump_setpoint: 20.5
+    kitchen_heat_pump_setpoint: 22.5
     heat_pumps:
     - climate.air_conditioner_fd4038_air_conditioner
     - climate.kitchen_carrier_cuisine_air_conditioner
@@ -362,10 +368,17 @@
   - action: climate.set_temperature
     continue_on_error: true
     target:
-      entity_id: "{{ heat_pumps }}"
+      entity_id: climate.air_conditioner_fd4038_air_conditioner
     data:
       hvac_mode: heat
-      temperature: "{{ heat_pump_setpoint }}"
+      temperature: "{{ bedroom_heat_pump_setpoint }}"
+  - action: climate.set_temperature
+    continue_on_error: true
+    target:
+      entity_id: climate.kitchen_carrier_cuisine_air_conditioner
+    data:
+      hvac_mode: heat
+      temperature: "{{ kitchen_heat_pump_setpoint }}"
   - delay:
       minutes: 1
   - variables:
